@@ -10,7 +10,7 @@ namespace Xrm.Sdk.PluginRegistration.Forms
     using System.Windows.Forms;
 
     /// <summary>
-    /// Picks the managed identity of a plug-in assembly or package, and creates, edits or deletes identities.
+    /// Picks the managed identity of a plug-in assembly, package or service endpoint, and creates, edits or deletes identities.
     /// The link itself is saved by the caller from <see cref="SelectedIdentity"/>.
     /// </summary>
     public partial class ManagedIdentityForm : Form
@@ -70,8 +70,23 @@ namespace Xrm.Sdk.PluginRegistration.Forms
                 return;
             }
 
-            var answer = MessageBox.Show(this,
-                $"Delete the managed identity '{identity}'?{Environment.NewLine}{Environment.NewLine}Plug-ins that use it will no longer be able to get tokens.",
+            // Dataverse doesn't stop the delete: it silently unlinks every assembly, package and endpoint
+            List<string> usages = null;
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                usages = ManagedIdentityHelper.FindUsages(service, identity.Id);
+            }
+            catch (Exception)
+            {
+                // Still let the user decide; the warning then can't say what uses the identity
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+
+            var answer = MessageBox.Show(this, DeleteWarning(identity, usages),
                 "Delete Managed Identity", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes)
             {
@@ -95,6 +110,28 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             {
                 Cursor = Cursors.Default;
             }
+        }
+
+        /// <param name="usages">What uses the identity, or null when that couldn't be checked.</param>
+        public static string DeleteWarning(ManagedIdentity identity, IReadOnlyCollection<string> usages)
+        {
+            var question = $"Delete the managed identity '{identity}'?";
+            string consequence;
+            if (usages == null)
+            {
+                consequence = "Plug-ins and service endpoints that use it will no longer be able to get tokens.";
+            }
+            else if (usages.Count == 0)
+            {
+                consequence = "No plug-in assembly, package or service endpoint uses it.";
+            }
+            else
+            {
+                consequence = $"Used by: {string.Join(", ", usages)}.{Environment.NewLine}" +
+                    "Dataverse will unlink them, and they will no longer be able to get tokens.";
+            }
+
+            return question + Environment.NewLine + Environment.NewLine + consequence;
         }
 
         private void btnEdit_Click(object sender, EventArgs e)

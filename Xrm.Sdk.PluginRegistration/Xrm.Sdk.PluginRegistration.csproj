@@ -140,9 +140,13 @@
     <Compile Include="Forms\ServiceEndpointRegistrationForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\FederatedCredentialForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\CustomApiSolutionForm.cs" />
     <Compile Include="Forms\CustomApiFormLayout.cs" />
     <Compile Include="MainControl.CustomApis.cs" />
+    <Compile Include="MainControl.ServiceEndpoints.cs" />
     <Compile Include="Wrappers\CrmCustomApiNode.cs" />
     <Compile Include="Helpers\CustomApiService.cs" />
     <Compile Include="Helpers\CustomApiValidator.cs" />
@@ -196,6 +200,7 @@
       <DependentUpon>WebHookRegistrationForm.cs</DependentUpon>
     </Compile>
     <Compile Include="Helpers\ListViewItemComparer.cs" />
+    <Compile Include="Helpers\FederatedCredentialHelper.cs" />
     <Compile Include="Helpers\ManagedIdentityHelper.cs" />
     <Compile Include="Models\ManagedIdentity.cs" />
     <Compile Include="Models\Solution.Static.cs" />

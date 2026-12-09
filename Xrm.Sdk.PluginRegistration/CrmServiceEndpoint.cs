@@ -19,6 +19,7 @@ namespace Xrm.Sdk.PluginRegistration
 {
     using Controls;
     using Entities;
+    using Helpers;
     using Microsoft.Xrm.Sdk;
     using System;
     using System.Collections.Generic;
@@ -70,7 +71,10 @@ namespace Xrm.Sdk.PluginRegistration
         WebhookKey = 4,
         HttpHeader = 5,
         HttpQueryString = 6,
-        AccessKey = 8
+        AccessKey = 8,
+        // Not documented by Microsoft yet: Dataverse gets a token for the linked managedidentity
+        // through a federated identity credential, so no key is stored (Service Bus only)
+        ManagedIdentity = 9
     }
 
     [TypeDescriptionProvider(typeof(CrmServiceEndpointDescriptionProvider))]
@@ -89,6 +93,7 @@ namespace Xrm.Sdk.PluginRegistration
         private Dictionary<Guid, CrmPluginStep> m_stepList = new Dictionary<Guid, CrmPluginStep>();
         private static CrmEntityColumn[] m_entityColumns = null;
         private CrmOrganization m_org = null;
+        private string m_managedIdentityName;
 
         #endregion Private Fields
 
@@ -239,6 +244,33 @@ namespace Xrm.Sdk.PluginRegistration
             get;
             set;
         }
+
+        /// <summary>
+        /// The managed identity Dataverse uses to authenticate when <see cref="AuthType"/> is
+        /// <see cref="CrmServiceEndpointAuthType.ManagedIdentity"/>. Only online organizations have one.
+        /// </summary>
+        [Category("Managed Identity"), Browsable(true), ReadOnly(true), OnlineOnly(true), DisplayName("Managed Identity")]
+        public string ManagedIdentityName
+        {
+            get
+            {
+                // Deleting an identity silently unlinks it in Dataverse, and the endpoint stops working
+                return ManagedIdentityId.HasValue ? m_managedIdentityName : MissingManagedIdentityText;
+            }
+        }
+
+        [Category("Managed Identity"), Browsable(true), ReadOnly(true), OnlineOnly(true), DisplayName("Managed Identity Id")]
+        public Guid? ManagedIdentityId { get; set; }
+
+        /// <summary>
+        /// Set when the endpoint had a managed identity and now uses another authentication type,
+        /// so saving clears the lookup. The lookup is never sent otherwise, because on-premises
+        /// organizations don't have it.
+        /// </summary>
+        [Browsable(false)]
+        public bool UnlinkManagedIdentity { get; set; }
+
+        public const string MissingManagedIdentityText = "(none: the identity was deleted, so the endpoint can't authenticate)";
 
         /// <summary>
         /// True for the contracts that send to a Service Bus, Relay or Event Hub namespace
@@ -545,7 +577,19 @@ namespace Xrm.Sdk.PluginRegistration
             serviceEndPoint.SolutionNamespace = SolutionNamespace;
             serviceEndPoint.Url = Url;
 
-            if (UsesNamespace)
+            if (UsesNamespace && AuthType == CrmServiceEndpointAuthType.ManagedIdentity)
+            {
+                serviceEndPoint.NamespaceAddress = NamespaceAddress;
+                serviceEndPoint.NamespaceFormat = new OptionSetValue(2);
+                // No secrets with a managed identity: clear the ones a SAS endpoint had
+                serviceEndPoint.SASKeyName = null;
+                serviceEndPoint.SASKey = null;
+                serviceEndPoint.SASToken = null;
+                serviceEndPoint[Models.ManagedIdentity.LookupAttribute] = ManagedIdentityId.HasValue
+                    ? new EntityReference(Models.ManagedIdentity.EntityLogicalName, ManagedIdentityId.Value)
+                    : null;
+            }
+            else if (UsesNamespace)
             {
                 serviceEndPoint.NamespaceAddress = NamespaceAddress;
                 // 2 = Namespace Address: the tool always takes the full sb:// address
@@ -560,6 +604,11 @@ namespace Xrm.Sdk.PluginRegistration
                 {
                     serviceEndPoint.SASToken = SasToken;
                 }
+            }
+
+            if (UnlinkManagedIdentity && AuthType != CrmServiceEndpointAuthType.ManagedIdentity)
+            {
+                serviceEndPoint[Models.ManagedIdentity.LookupAttribute] = null;
             }
 
             if (MessageFormat.HasValue)
@@ -592,6 +641,12 @@ namespace Xrm.Sdk.PluginRegistration
             MessageFormat = serviceEndPoint.MessageFormat == null
                 ? (CrmServiceEndpointMessageFormat?)null
                 : (CrmServiceEndpointMessageFormat)serviceEndPoint.MessageFormat.Value;
+
+            if (m_org != null && m_org.ManagedIdentitySupported)
+            {
+                var identityId = ManagedIdentityHelper.ReadLookup(serviceEndPoint, out var identityName);
+                SetManagedIdentity(identityId, identityName);
+            }
 
             if (serviceEndPoint.ServiceEndpointId != Guid.Empty)
             {
@@ -628,6 +683,12 @@ namespace Xrm.Sdk.PluginRegistration
                 UserClaim = (CrmServiceEndpointUserClaim)Enum.ToObject(typeof(CrmServiceEndpointUserClaim),
                     serviceEndPoint.UserClaim.Value);
             }
+        }
+
+        public void SetManagedIdentity(Guid? identityId, string identityName)
+        {
+            ManagedIdentityId = identityId;
+            m_managedIdentityName = identityId.HasValue ? identityName : null;
         }
 
         public void UpdateDates(DateTime? createdOn, DateTime? modifiedOn)
@@ -682,6 +743,12 @@ namespace Xrm.Sdk.PluginRegistration
             if (property.Name == nameof(CrmServiceEndpoint.MessageFormat))
             {
                 return endpoint.UsesNamespace;
+            }
+
+            if (property.Name == nameof(CrmServiceEndpoint.ManagedIdentityName)
+                || property.Name == nameof(CrmServiceEndpoint.ManagedIdentityId))
+            {
+                return endpoint.AuthType == CrmServiceEndpointAuthType.ManagedIdentity;
             }
 
             if (AddressProperties.Contains(property.Name))

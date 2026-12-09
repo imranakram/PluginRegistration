@@ -7,6 +7,8 @@ using System.Reflection;
 using System.Runtime.Serialization;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Xrm.Sdk;
+using Label = System.Windows.Forms.Label;
 using Xrm.Sdk.PluginRegistration.Entities;
 using Xrm.Sdk.PluginRegistration.Forms;
 using Xrm.Sdk.PluginRegistration.Wrappers;
@@ -42,6 +44,7 @@ namespace Xrm.Sdk.PluginRegistration.Tests.ServiceEndpoints
             Assert.That((int)CrmServiceEndpointAuthType.HttpHeader, Is.EqualTo(5));
             Assert.That((int)CrmServiceEndpointAuthType.HttpQueryString, Is.EqualTo(6));
             Assert.That((int)CrmServiceEndpointAuthType.AccessKey, Is.EqualTo(8));
+            Assert.That((int)CrmServiceEndpointAuthType.ManagedIdentity, Is.EqualTo(9));
 
             Assert.That((int)CrmServiceEndpointMessageFormat.BinaryXml, Is.EqualTo(1));
             Assert.That((int)CrmServiceEndpointMessageFormat.Json, Is.EqualTo(2));
@@ -378,6 +381,167 @@ namespace Xrm.Sdk.PluginRegistration.Tests.ServiceEndpoints
             }
         }
 
+        [Test]
+        public void AManagedIdentityEndpointSendsTheLookupAndClearsTheSasFields()
+        {
+            var identityId = Guid.NewGuid();
+            var endpoint = new CrmServiceEndpoint(null)
+            {
+                Contract = CrmServiceEndpointContract.PersistentQueue,
+                NamespaceAddress = Namespace,
+                Path = "orders",
+                AuthType = CrmServiceEndpointAuthType.ManagedIdentity,
+                SasKeyName = "left over",
+                MessageFormat = CrmServiceEndpointMessageFormat.Json,
+            };
+            endpoint.SetManagedIdentity(identityId, "Orders Identity");
+
+            var entity = Entity(endpoint);
+            Assert.That(entity.AuthType.Value, Is.EqualTo(9));
+            Assert.That(entity.NamespaceAddress, Is.EqualTo(Namespace));
+            Assert.That(entity.NamespaceFormat.Value, Is.EqualTo(2));
+            Assert.That(entity.GetAttributeValue<EntityReference>("managedidentityid").Id, Is.EqualTo(identityId));
+            Assert.That(entity.GetAttributeValue<EntityReference>("managedidentityid").LogicalName, Is.EqualTo("managedidentity"));
+            foreach (var secret in new[] { "saskeyname", "saskey", "sastoken" })
+            {
+                Assert.That(entity.Attributes.ContainsKey(secret), Is.True, $"{secret} is sent, to clear a SAS endpoint's value");
+                Assert.That(entity[secret], Is.Null, secret);
+            }
+        }
+
+        [Test]
+        public void TheIdentityLookupIsOnlySentToUnlinkWhenAskedTo()
+        {
+            var endpoint = SavedTopic();
+            Assert.That(Entity(endpoint).Attributes.ContainsKey("managedidentityid"), Is.False,
+                "On-premises organizations don't have the column, so it isn't sent by default");
+
+            endpoint.UnlinkManagedIdentity = true;
+            var entity = Entity(endpoint);
+            Assert.That(entity.Attributes.ContainsKey("managedidentityid"), Is.True);
+            Assert.That(entity["managedidentityid"], Is.Null);
+        }
+
+        [Test]
+        public void TheIdentityIsReadOnlyWhenTheOrganizationHasManagedIdentities()
+        {
+            var identityId = Guid.NewGuid();
+            var entity = new ServiceEndpoint { ServiceEndpointId = Guid.NewGuid(), AuthType = new OptionSetValue(9) };
+            entity["managedidentityid"] = new EntityReference("managedidentity", identityId) { Name = "Orders Identity" };
+
+            var online = new CrmServiceEndpoint(Organization(supported: true), entity);
+            Assert.That(online.AuthType, Is.EqualTo(CrmServiceEndpointAuthType.ManagedIdentity));
+            Assert.That(online.ManagedIdentityId, Is.EqualTo(identityId));
+            Assert.That(online.ManagedIdentityName, Is.EqualTo("Orders Identity"));
+
+            var unsupported = new CrmServiceEndpoint(Organization(supported: false), entity);
+            Assert.That(unsupported.ManagedIdentityId, Is.Null);
+        }
+
+        [Test]
+        public void ThePropertyGridShowsTheIdentityOnlyForManagedIdentityEndpoints()
+        {
+            var queue = SavedTopic();
+            Assert.That(GridProperties(queue), Does.Not.Contain("ManagedIdentityName").And.Not.Contain("ManagedIdentityId"));
+
+            queue.AuthType = CrmServiceEndpointAuthType.ManagedIdentity;
+            Assert.That(GridProperties(queue), Does.Contain("ManagedIdentityName").And.Contain("ManagedIdentityId"));
+            Assert.That(queue.ManagedIdentityName, Is.EqualTo(CrmServiceEndpoint.MissingManagedIdentityText));
+
+            queue.SetManagedIdentity(Guid.NewGuid(), "Orders Identity");
+            Assert.That(queue.ManagedIdentityName, Is.EqualTo("Orders Identity"));
+        }
+
+        [Test, Apartment(ApartmentState.STA)]
+        public void ManagedIdentityIsOfferedOnlineForQueues()
+        {
+            using (var form = NewForm(null))
+            {
+                Assert.That(AuthChoices(form), Is.EqualTo(new[] { "SAS key", "SAS token" }), "Not offered without managed identity support");
+            }
+
+            using (var form = NewForm(null, Organization(supported: true)))
+            {
+                Assert.That(AuthChoices(form), Is.EqualTo(new[] { "SAS key", "SAS token", "Managed identity" }));
+
+                Choose(form, "cmbContract", "Topic");
+                Assert.That(AuthChoices(form), Does.Not.Contain("Managed identity"), "Only queues have been seen to post with one");
+
+                Choose(form, "cmbContract", "Event Grid");
+                Assert.That(AuthChoices(form), Is.EqualTo(new[] { "Access key" }));
+            }
+        }
+
+        [Test, Apartment(ApartmentState.STA)]
+        public void AManagedIdentityQueueNeedsAnIdentityAndNoKey()
+        {
+            using (var form = NewForm(null, Organization(supported: true)))
+            {
+                Field<TextBox>(form, "txtName").Text = "Orders";
+                Field<TextBox>(form, "txtNamespace").Text = "contoso.servicebus.windows.net";
+                Field<TextBox>(form, "txtPath").Text = "orders";
+                Choose(form, "cmbAuth", "Managed identity");
+
+                Assert.That(IsShown(Field<Panel>(form, "pnlManagedIdentity")), Is.True);
+                Assert.That(IsShown(Field<Label>(form, "lblManagedIdentityHint")), Is.True);
+                Assert.That(IsShown(Field<TextBox>(form, "txtSasKeyName")), Is.False);
+                Assert.That(IsShown(Field<TextBox>(form, "txtSasKey")), Is.False);
+                Assert.That(IsShown(Field<TextBox>(form, "txtSasToken")), Is.False);
+
+                Assert.That(Build(form, out var errors), Is.Null);
+                Assert.That(errors, Is.EqualTo(new[] { "A managed identity is required." }));
+
+                var identityId = Guid.NewGuid();
+                SetIdentity(form, identityId, "Orders Identity");
+                Assert.That(Field<TextBox>(form, "txtManagedIdentity").Text, Is.EqualTo("Orders Identity"));
+
+                var endpoint = Build(form, out errors);
+                Assert.That(errors, Is.Empty);
+                Assert.That(endpoint.AuthType, Is.EqualTo(CrmServiceEndpointAuthType.ManagedIdentity));
+                Assert.That(endpoint.ManagedIdentityId, Is.EqualTo(identityId));
+                Assert.That(endpoint.SasKey, Is.Null);
+                Assert.That(endpoint.UnlinkManagedIdentity, Is.False);
+                Assert.That(Entity(endpoint).GetAttributeValue<EntityReference>("managedidentityid").Id, Is.EqualTo(identityId));
+            }
+        }
+
+        [Test, Apartment(ApartmentState.STA)]
+        public void MovingAnEndpointFromAManagedIdentityToSasNeedsAKeyAndUnlinksTheIdentity()
+        {
+            var identityId = Guid.NewGuid();
+            var existing = SavedTopic();
+            existing.Contract = CrmServiceEndpointContract.PersistentQueue;
+            existing.AuthType = CrmServiceEndpointAuthType.ManagedIdentity;
+            existing.SasKeyName = null;
+            existing.SetManagedIdentity(identityId, "Orders Identity");
+
+            using (var form = NewForm(existing, Organization(supported: true)))
+            {
+                Assert.That(Field<ComboBox>(form, "cmbAuth").SelectedItem.ToString(), Is.EqualTo("Managed identity"));
+                Assert.That(Field<TextBox>(form, "txtManagedIdentity").Text, Is.EqualTo("Orders Identity"));
+                Assert.That(IsShown(Field<Label>(form, "lblSecretHint")), Is.False, "There is no key to keep");
+                var kept = Build(form, out var errors);
+                Assert.That(errors, Is.Empty);
+                Assert.That(kept.ManagedIdentityId, Is.EqualTo(identityId));
+
+                Choose(form, "cmbAuth", "SAS key");
+                Assert.That(IsShown(Field<Panel>(form, "pnlManagedIdentity")), Is.False);
+                Build(form, out errors);
+                Assert.That(errors, Is.EqualTo(new[] { "SAS key name is required.", "SAS key is required." }));
+
+                Field<TextBox>(form, "txtSasKeyName").Text = "send";
+                Field<TextBox>(form, "txtSasKey").Text = "key";
+                var moved = Build(form, out errors);
+                Assert.That(errors, Is.Empty);
+                Assert.That(moved.UnlinkManagedIdentity, Is.True);
+                var entity = Entity(moved);
+                Assert.That(entity.AuthType.Value, Is.EqualTo(2));
+                Assert.That(entity.Attributes.ContainsKey("managedidentityid"), Is.True);
+                Assert.That(entity["managedidentityid"], Is.Null);
+                Assert.That(entity.SASKey, Is.EqualTo("key"));
+            }
+        }
+
         [TestCase("Create", true)]
         [TestCase("create", true)]
         [TestCase("Update", false)]
@@ -406,8 +570,17 @@ namespace Xrm.Sdk.PluginRegistration.Tests.ServiceEndpoints
         private static ServiceEndpoint Entity(CrmServiceEndpoint endpoint) =>
             (ServiceEndpoint)endpoint.GenerateCrmEntities()[ServiceEndpoint.EntityLogicalName];
 
-        private static ServiceEndpointRegistrationForm NewForm(CrmServiceEndpoint existing) =>
-            new ServiceEndpointRegistrationForm((CrmOrganization)FormatterServices.GetUninitializedObject(typeof(CrmOrganization)), null, existing);
+        private static ServiceEndpointRegistrationForm NewForm(CrmServiceEndpoint existing, CrmOrganization org = null) =>
+            new ServiceEndpointRegistrationForm(org ?? (CrmOrganization)FormatterServices.GetUninitializedObject(typeof(CrmOrganization)), null, existing);
+
+        private static CrmOrganization Organization(bool supported) =>
+            ManagedIdentities.ManagedIdentityTests.Organization(new RecordingOrganizationService(), online: true, supported: supported);
+
+        private static string[] AuthChoices(ServiceEndpointRegistrationForm form) =>
+            Field<ComboBox>(form, "cmbAuth").Items.Cast<object>().Select(item => item.ToString()).ToArray();
+
+        private static void SetIdentity(ServiceEndpointRegistrationForm form, Guid id, string name) =>
+            typeof(ServiceEndpointRegistrationForm).GetMethod("SetManagedIdentity", Flags).Invoke(form, new object[] { id, name });
 
         private static CrmServiceEndpoint Build(ServiceEndpointRegistrationForm form, out List<string> errors)
         {
