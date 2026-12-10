@@ -41,6 +41,9 @@ New: Custom APIs
 New: managed identities (Dataverse online only)
 - Link a managed identity to a plug-in assembly or package from its context menu or the toolbar, and create, edit or delete identities from the same dialog. New identities use version 2, which Microsoft recommends. Based on Plugin Identity Manager by David Rivard (https://github.com/drivardxrm/Driv.XTB.PluginIdentityManager), with thanks
 - The properties pane shows the linked identity of an assembly or package
+- #194: A Service Bus queue endpoint can authenticate with a managed identity instead of a SAS key or token, so no secret is stored. Microsoft doesn't document this yet, and its own Plug-in Registration Tool can't set it up
+- #194: Federated Credential Details on such an endpoint shows every field of the app registration's federated credential, named and ordered as on Azure's Add credential page, with copy buttons. The Value (Subject) can't be worked out in advance and changes when the environment is copied, restored or reset, so the tool reads it from the endpoint's failed posts and remembers it. It also explains a Service Bus 401 (a missing Data Sender role or a wrong path), shows the full error, and can resend the posts that failed since the endpoint last worked
+- #194: Deleting a managed identity now lists the assemblies, packages and service endpoints that use it. Dataverse doesn't block the delete: it silently unlinks them all
 
 UX &amp; stability improvements, bug fixes
 - #16: Updating an assembly now brings in arguments added to its custom workflow activities. Dataverse only reads an activity's arguments again when its plug-in type comes with the update, so the workflow designer used to keep showing the old ones

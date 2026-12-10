@@ -47,6 +47,18 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             new Choice<CrmServiceEndpointAuthType>(CrmServiceEndpointAuthType.SASToken, "SAS token"),
         };
 
+        private static readonly Choice<CrmServiceEndpointAuthType> ManagedIdentityAuthType =
+            new Choice<CrmServiceEndpointAuthType>(CrmServiceEndpointAuthType.ManagedIdentity, "Managed identity");
+
+        /// <summary>
+        /// The contracts that take a managed identity (authtype 9). Microsoft doesn't document it yet;
+        /// only these have been seen to post with one.
+        /// </summary>
+        public static readonly IReadOnlyCollection<CrmServiceEndpointContract> ManagedIdentityContracts = new[]
+        {
+            CrmServiceEndpointContract.PersistentQueue,
+        };
+
         private static readonly Choice<CrmServiceEndpointAuthType>[] EventGridAuthTypes =
         {
             new Choice<CrmServiceEndpointAuthType>(CrmServiceEndpointAuthType.AccessKey, "Access key"),
@@ -91,6 +103,20 @@ namespace Xrm.Sdk.PluginRegistration.Forms
         };
         private readonly ComboBox cmbMessageFormat = CustomApiFormLayout.Choices();
         private readonly ComboBox cmbUserClaim = CustomApiFormLayout.Choices();
+        private readonly Panel pnlManagedIdentity = new Panel { Height = 28 };
+        private readonly TextBox txtManagedIdentity = new TextBox { ReadOnly = true, Dock = DockStyle.Fill };
+        private readonly Button btnManagedIdentity = new Button { Text = "Choose...", Dock = DockStyle.Right, Width = 85 };
+        private readonly Label lblManagedIdentityHint = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(440, 0),
+            Text = "Dataverse gets a token for the identity's app registration through a federated credential, so no key is stored. " +
+                "After saving, register a step and use Federated Credential Details on the endpoint to set up the credential. " +
+                "The app also needs the Azure Service Bus Data Sender role on the queue.",
+        };
+        private readonly Choice<CrmServiceEndpointAuthType>[] m_namespaceAuthTypesWithIdentity;
+        private Guid? m_identityId;
+        private string m_identityName;
 
         public ServiceEndpointRegistrationForm(CrmOrganization org, MainControl orgControl, CrmServiceEndpoint endpoint)
         {
@@ -107,6 +133,11 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(640, 560);
             MinimumSize = new Size(560, 480);
+
+            m_namespaceAuthTypesWithIdentity = NamespaceAuthTypes.Concat(new[] { ManagedIdentityAuthType }).ToArray();
+            pnlManagedIdentity.Controls.Add(txtManagedIdentity);
+            pnlManagedIdentity.Controls.Add(btnManagedIdentity);
+            btnManagedIdentity.Click += (sender, args) => ChooseManagedIdentity();
 
             txtSasKey.UseSystemPasswordChar = true;
             txtSasToken.UseSystemPasswordChar = true;
@@ -125,6 +156,8 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             AddRow(fields, "SAS key *", txtSasKey);
             AddRow(fields, "SAS token *", txtSasToken);
             AddRow(fields, "Access key *", txtAccessKey);
+            AddRow(fields, "Managed identity *", pnlManagedIdentity);
+            AddRow(fields, string.Empty, lblManagedIdentityHint);
             AddRow(fields, string.Empty, lblSecretHint);
             AddRow(fields, "Message format", cmbMessageFormat);
             AddRow(fields, "User information sent", cmbUserClaim);
@@ -159,6 +192,7 @@ namespace Xrm.Sdk.PluginRegistration.Forms
                 txtUrl.Text = endpoint.Url;
                 txtSasKeyName.Text = endpoint.SasKeyName;
                 Select(cmbUserClaim, endpoint.UserClaim);
+                SetManagedIdentity(endpoint.ManagedIdentityId, endpoint.ManagedIdentityId.HasValue ? endpoint.ManagedIdentityName : null);
             }
 
             if (cmbContract.SelectedItem == null)
@@ -224,7 +258,9 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             ShowRow(cmbMessageFormat, usesNamespace);
             m_labels[txtPath].Text = PathCaption(contract);
 
-            var authTypes = usesNamespace ? NamespaceAuthTypes : EventGridAuthTypes;
+            var authTypes = !usesNamespace ? EventGridAuthTypes
+                : OffersManagedIdentity(contract) ? m_namespaceAuthTypesWithIdentity
+                : NamespaceAuthTypes;
             var current = cmbAuth.SelectedItem as Choice<CrmServiceEndpointAuthType>;
             if (!cmbAuth.Items.Cast<object>().SequenceEqual(authTypes))
             {
@@ -253,12 +289,53 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             ShowRow(txtSasKey, usesNamespace && authType == CrmServiceEndpointAuthType.SASKey);
             ShowRow(txtSasToken, usesNamespace && authType == CrmServiceEndpointAuthType.SASToken);
             ShowRow(txtAccessKey, !usesNamespace);
+            var identity = usesNamespace && authType == CrmServiceEndpointAuthType.ManagedIdentity;
+            ShowRow(pnlManagedIdentity, identity);
+            ShowRow(lblManagedIdentityHint, identity);
 
             var keep = cmbAuth.SelectedItem != null && CanKeepSavedSecret;
-            ShowRow(lblSecretHint, m_endpoint != null);
+            ShowRow(lblSecretHint, m_endpoint != null && !identity);
             lblSecretHint.Text = keep
                 ? "Saved keys aren't shown, because Dataverse doesn't return them. Leave empty to keep them."
                 : "Enter the key for the new authentication type.";
+        }
+
+        /// <summary>
+        /// Managed identities exist only online, and only some contracts take one.
+        /// </summary>
+        private bool OffersManagedIdentity(CrmServiceEndpointContract contract) =>
+            m_org.ManagedIdentitySupported && ManagedIdentityContracts.Contains(contract);
+
+        private void SetManagedIdentity(Guid? identityId, string identityName)
+        {
+            m_identityId = identityId;
+            m_identityName = identityId.HasValue ? identityName : null;
+            txtManagedIdentity.Text = identityId.HasValue ? identityName ?? identityId.ToString() : string.Empty;
+        }
+
+        private void ChooseManagedIdentity()
+        {
+            var name = txtName.Text.Trim();
+            var description = name.Length == 0 ? "Service endpoint" : $"Service endpoint: {name}";
+            using (var dialog = new ManagedIdentityForm(m_org.OrganizationService, description,
+                $"{(name.Length == 0 ? "Service Endpoint" : name)} Identity", m_identityId, forServiceEndpoint: true))
+            {
+                var result = dialog.ShowDialog(this);
+
+                if (dialog.IdentitiesChanged)
+                {
+                    ManagedIdentityHelper.SyncLoadedComponents(m_org, dialog.Identities, dialog.DeletedIdentityIds);
+                    if (m_identityId.HasValue && dialog.DeletedIdentityIds.Contains(m_identityId.Value))
+                    {
+                        SetManagedIdentity(null, null);
+                    }
+                }
+
+                if (result == DialogResult.OK)
+                {
+                    SetManagedIdentity(dialog.SelectedIdentity?.Id, dialog.SelectedIdentity?.Name);
+                }
+            }
         }
 
         private static string PathCaption(CrmServiceEndpointContract contract)
@@ -340,7 +417,15 @@ namespace Xrm.Sdk.PluginRegistration.Forms
                     errors.Add($"{PathCaption(contract).TrimEnd(' ', '*')} is required.");
                 }
 
-                if (authType == CrmServiceEndpointAuthType.SASKey)
+                if (authType == CrmServiceEndpointAuthType.ManagedIdentity)
+                {
+                    if (!m_identityId.HasValue)
+                    {
+                        errors.Add("A managed identity is required.");
+                    }
+                    endpoint.SetManagedIdentity(m_identityId, m_identityName);
+                }
+                else if (authType == CrmServiceEndpointAuthType.SASKey)
                 {
                     endpoint.SasKeyName = txtSasKeyName.Text.Trim();
                     if (endpoint.SasKeyName.Length == 0)
@@ -368,6 +453,10 @@ namespace Xrm.Sdk.PluginRegistration.Forms
 
                 endpoint.AuthValue = Secret(txtAccessKey, "Access key", errors);
             }
+
+            // Moving away from a managed identity clears the link, so the identity isn't left listed as used
+            endpoint.UnlinkManagedIdentity = authType != CrmServiceEndpointAuthType.ManagedIdentity
+                && m_endpoint?.ManagedIdentityId != null;
 
             return errors.Count == 0 ? endpoint : null;
         }
