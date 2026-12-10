@@ -37,6 +37,12 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
         /// <summary>The latest post is queued or running, for example just after it was resent.</summary>
         Running,
 
+        /// <summary>
+        /// "ManagedIdentityId is not set for auth type 'ManagedIdentity'": the post ran while the endpoint had
+        /// no identity, because it was deleted. Such posts fail at once, without retries.
+        /// </summary>
+        NoIdentity,
+
         /// <summary>The latest job is waiting, failed or still running for another reason.</summary>
         Other
     }
@@ -108,6 +114,8 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
 
         public const string SubjectMismatchCode = "AADSTS700213";
 
+        public const string NoIdentityText = "ManagedIdentityId is not set for auth type";
+
         #endregion Public Fields
 
         #region Private Fields
@@ -162,6 +170,10 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
             {
                 // A resent job keeps its old error until it runs again
                 status.State = FederatedCredentialState.Running;
+            }
+            else if (Contains(text, NoIdentityText))
+            {
+                status.State = FederatedCredentialState.NoIdentity;
             }
             else if (ParseSubject(text) != null)
             {
@@ -300,7 +312,7 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
             {
                 var named = Query(stepIds, 1);
                 named.Criteria.AddCondition("message", ConditionOperator.Like, "%" + SubjectMismatchCode + "%");
-                jobs.AddRange(service.RetrieveMultiple(named).Entities.Select(ToJob));
+                jobs.AddRange(service.RetrieveMultiple(named).Entities.Select(ToJob).Where(job => jobs.All(known => known.Id != job.Id)));
             }
 
             return jobs;

@@ -34,6 +34,8 @@ namespace Xrm.Sdk.PluginRegistration.Forms
         private readonly Label lblStatus = Note();
         private readonly TextBox txtError = ReadOnlyText(lines: 6);
         private readonly Control[] m_errorRow;
+        private readonly Control[] m_issuerRow;
+        private readonly ToolTip m_toolTip = new ToolTip();
         private readonly Button btnResend = CustomApiFormLayout.Button("Resend Failed Posts");
         private readonly Action<string, DateTime> m_rememberSubject;
         private FederatedSubject m_remembered;
@@ -71,7 +73,10 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             CustomApiFormLayout.AddRow(m_fields, "Federated credential scenario", Note("Other issuer"));
 
             AddHeading(m_fields, "Connect your account");
-            CustomApiFormLayout.AddRow(m_fields, "Issuer", WithCopyButton(txtIssuer));
+            var issuerPanel = WithCopyButton(txtIssuer);
+            CustomApiFormLayout.AddRow(m_fields, "Issuer", issuerPanel);
+            // The issuer comes from the identity's tenant, so it's hidden while there is none
+            m_issuerRow = new[] { m_fields.GetControlFromPosition(0, m_fields.RowCount - 1), issuerPanel };
             CustomApiFormLayout.AddRow(m_fields, "Type", Note("Explicit subject identifier"));
             CustomApiFormLayout.AddRow(m_fields, "Value (Subject)", WithCopyButton(txtValue));
             CustomApiFormLayout.AddRow(m_fields, string.Empty, lblStatus);
@@ -90,6 +95,9 @@ namespace Xrm.Sdk.PluginRegistration.Forms
                 "Azure calls the subject \"Value\"; Dataverse's errors and the Graph API call it \"subject\". " +
                 "It differs for every endpoint and every environment, so each needs its own credential, and it can't be worked out in advance: " +
                 "Dataverse only shows it in the error of a failed post.");
+            AddNote(m_fields,
+                "It also changes when the endpoint is linked to a different identity, or to one that was deleted and created again, " +
+                "even with the same app and tenant.");
             AddNote(m_fields,
                 "Dataverse retries a post that couldn't get a token a few times, about 5 minutes apart, then marks it Failed. " +
                 "Fixing the credential or role later doesn't bring failed posts back: use Resend Failed Posts, or trigger the step again.");
@@ -195,6 +203,11 @@ namespace Xrm.Sdk.PluginRegistration.Forms
                         "Otherwise check that the app registration has the Azure Service Bus Data Sender role on this queue or its namespace " +
                         "(a new role can take a few minutes)." + retry + error;
 
+                case FederatedCredentialState.NoIdentity:
+                    return "The latest post failed because the endpoint had no managed identity: it was deleted, which unlinks it. " +
+                        "Posts that fail this way aren't retried. The endpoint has an identity now, which gives it a new value: " +
+                        "trigger the step and click Refresh to see it, then add it as a federated credential.";
+
                 case FederatedCredentialState.Running:
                     return "The latest post is queued or running. Click Refresh in a moment to see how it went.";
 
@@ -228,21 +241,28 @@ namespace Xrm.Sdk.PluginRegistration.Forms
                 var note = RememberSubject(status);
                 txtValue.Text = status.Subject ?? string.Empty;
                 lblStatus.Text = identity == null
-                    ? "The endpoint has no managed identity. Choose one in Update Service Endpoint first."
+                    ? NoIdentityGuidance(status)
                     : Guidance(status) + note;
+                foreach (var control in m_issuerRow)
+                {
+                    control.Visible = identity != null;
+                }
 
                 var failed = status.NewestJob != null && status.State != FederatedCredentialState.Succeeded && status.State != FederatedCredentialState.Running
                     && !string.IsNullOrWhiteSpace(status.NewestJob.Message);
                 // Dataverse separates the lines with LF only, which a TextBox doesn't break on
                 txtError.Text = failed ? System.Text.RegularExpressions.Regex.Replace(status.NewestJob.Message.Trim(), "\r?\n", Environment.NewLine) : string.Empty;
+                ScrollToError(txtError);
                 foreach (var control in m_errorRow)
                 {
                     control.Visible = failed;
                 }
 
                 m_resendable = FederatedCredentialHelper.Resendable(jobs);
-                btnResend.Enabled = m_resendable.Count > 0;
+                // Without an identity a resent post fails again straight away
+                btnResend.Enabled = m_resendable.Count > 0 && identity != null;
                 btnResend.Text = m_resendable.Count > 0 ? $"Resend Failed Posts ({m_resendable.Count})" : "Resend Failed Posts";
+                m_toolTip.SetToolTip(btnResend, identity == null ? "Link a managed identity first" : null);
             }
             catch (Exception ex)
             {
@@ -253,6 +273,36 @@ namespace Xrm.Sdk.PluginRegistration.Forms
                 Cursor = Cursors.Default;
                 FitHeight();
             }
+        }
+
+        /// <summary>
+        /// The endpoint has no identity: it was deleted, which silently unlinks it. Adds the error of the
+        /// latest failed post, which the guidance would otherwise hide.
+        /// </summary>
+        public static string NoIdentityGuidance(FederatedCredentialStatus status)
+        {
+            var text = "The endpoint has no managed identity, so every post fails at once, without retries. " +
+                "Choose one in Update Service Endpoint first. A new identity gives the endpoint a new value, so it needs a new federated credential.";
+            var failed = status?.NewestJob != null
+                && status.State != FederatedCredentialState.Succeeded && status.State != FederatedCredentialState.Running;
+            var summary = failed ? FederatedCredentialHelper.ErrorSummary(status.NewestJob) : null;
+            return string.IsNullOrWhiteSpace(summary) ? text : text + Environment.NewLine + "Error: " + Shorten(summary, 200);
+        }
+
+        /// <summary>
+        /// Shows the error itself rather than the plug-in trace header above it.
+        /// </summary>
+        private static void ScrollToError(TextBox box)
+        {
+            var start = box.Text.IndexOf("Error Message:", StringComparison.Ordinal);
+            if (start < 0)
+            {
+                return;
+            }
+
+            box.SelectionStart = start;
+            box.SelectionLength = 0;
+            box.ScrollToCaret();
         }
 
         /// <summary>

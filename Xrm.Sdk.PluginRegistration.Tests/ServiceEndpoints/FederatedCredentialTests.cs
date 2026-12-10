@@ -367,6 +367,48 @@ For troubleshooting information, see https://aka.ms/azsdk/net/servicebus/excepti
             }
         }
 
+        // When the identity was deleted: Dataverse fails the post at once
+        private const string NoIdentityMessage = "System.ServiceModel.FaultException`1[Microsoft.Xrm.Sdk.OrganizationServiceFault]: " +
+            "ManagedIdentityId is not set for auth type 'ManagedIdentity'";
+
+        [Test]
+        public void APostWithoutAnIdentityIsRecognised()
+        {
+            var status = FederatedCredentialHelper.Analyze(new[] { Job(2, 31, NoIdentityMessage), Job(1, 31, MismatchMessage) });
+
+            Assert.That(status.State, Is.EqualTo(FederatedCredentialState.NoIdentity));
+            Assert.That(status.Subject, Is.EqualTo(Subject), "The old subject is still shown");
+            Assert.That(FederatedCredentialForm.Guidance(status), Does.Contain("no managed identity").And.Contain("new value"));
+        }
+
+        [Test]
+        public void WithoutAnIdentityTheErrorIsShownToo()
+        {
+            var status = FederatedCredentialHelper.Analyze(new[] { Job(1, 31, NoIdentityMessage) });
+
+            Assert.That(FederatedCredentialForm.NoIdentityGuidance(status),
+                Does.Contain("Choose one in Update Service Endpoint").And.Contain("Error: ").And.Contain("ManagedIdentityId is not set"));
+        }
+
+        [Test, Apartment(ApartmentState.STA)]
+        public void WithoutAnIdentityFailedPostsCanNotBeResent()
+        {
+            var service = JobService(JobEntity(1, 31, NoIdentityMessage));
+            var endpoint = IdentityEndpoint();
+            endpoint.SetManagedIdentity(null, null);
+
+            using (var form = new FederatedCredentialForm(service, endpoint, new[] { Guid.NewGuid() }))
+            {
+                LoadStatus(form);
+
+                var resend = Field<Button>(form, "btnResend");
+                Assert.That(resend.Text, Does.Contain("(1)"), "The failed post is still counted");
+                Assert.That(resend.Enabled, Is.False, "A resent post would fail the same way");
+                Assert.That(Field<ToolTip>(form, "m_toolTip").GetToolTip(resend), Is.EqualTo("Link a managed identity first"));
+                Assert.That(Field<TextBox>(form, "txtIssuer").Text, Is.Empty);
+                Assert.That(Field<Label>(form, "lblStatus").Text, Does.Contain("no managed identity"));
+            }
+        }
         private static RecordingOrganizationService JobService(Entity job)
         {
             return new RecordingOrganizationService

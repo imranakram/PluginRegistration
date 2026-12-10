@@ -18,10 +18,21 @@ namespace Xrm.Sdk.PluginRegistration.Forms
         #region Private Fields
 
         private const string DocsUrl = "https://learn.microsoft.com/power-platform/admin/set-up-managed-identity";
+
+        // Microsoft doesn't document managed identities on service endpoints, so point at the tool's own guide
+        public const string ServiceEndpointDocsUrl = "https://github.com/imranakram/PluginRegistration#service-bus-with-a-managed-identity";
+
+        public const string ServiceEndpointHint =
+            "The app registration needs the Azure Service Bus Data Sender role, and a federated credential for this endpoint " +
+            "from Federated Credential Details after the first post.";
         private const string NoneItem = "(None)";
+
+        // How ManagedIdentityHelper.FindUsages describes an endpoint
+        private const string ServiceEndpointUsage = "service endpoint ";
 
         private readonly Guid? currentIdentityId;
         private readonly string defaultIdentityName;
+        private readonly string docsUrl;
         private readonly IOrganizationService service;
         private List<ManagedIdentity> identities = new List<ManagedIdentity>();
 
@@ -32,7 +43,9 @@ namespace Xrm.Sdk.PluginRegistration.Forms
         /// <param name="targetDescription">Shown at the top, e.g. "Package: contoso_MyPackage".</param>
         /// <param name="defaultIdentityName">Suggested name for a new identity.</param>
         /// <param name="currentIdentityId">The identity linked today, if any.</param>
-        public ManagedIdentityForm(IOrganizationService service, string targetDescription, string defaultIdentityName, Guid? currentIdentityId)
+        /// <param name="forServiceEndpoint">The identity is for a service endpoint, which needs no signing certificate.</param>
+        public ManagedIdentityForm(IOrganizationService service, string targetDescription, string defaultIdentityName, Guid? currentIdentityId,
+            bool forServiceEndpoint = false)
         {
             InitializeComponent();
 
@@ -40,6 +53,13 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             this.defaultIdentityName = defaultIdentityName;
             this.currentIdentityId = currentIdentityId;
             lblTarget.Text = targetDescription;
+
+            docsUrl = forServiceEndpoint ? ServiceEndpointDocsUrl : DocsUrl;
+            if (forServiceEndpoint)
+            {
+                lblSigning.Text = ServiceEndpointHint;
+                lnkDocs.Text = "How to set up a Service Bus endpoint with a managed identity";
+            }
         }
 
         #endregion Public Constructors
@@ -129,6 +149,16 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             {
                 consequence = $"Used by: {string.Join(", ", usages)}.{Environment.NewLine}" +
                     "Dataverse will unlink them, and they will no longer be able to get tokens.";
+
+                // Seen in Dataverse: an endpoint's subject depends on the identity record, so a
+                // re-created identity with the same app and tenant still gets a new subject
+                if (usages.Any(usage => usage.StartsWith(ServiceEndpointUsage, StringComparison.Ordinal)))
+                {
+                    consequence += Environment.NewLine + Environment.NewLine +
+                        "Linking a new identity later gives these service endpoints new subjects, even with the same app and tenant, " +
+                        "so each needs a new federated credential. To change only the app or tenant, consider editing this identity instead: " +
+                        "whether an edited identity keeps the subjects hasn't been tested.";
+                }
             }
 
             return question + Environment.NewLine + Environment.NewLine + consequence;
@@ -190,7 +220,7 @@ namespace Xrm.Sdk.PluginRegistration.Forms
 
         private void lnkDocs_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
-            Process.Start(DocsUrl);
+            Process.Start(docsUrl);
         }
 
         private void ManagedIdentityForm_Load(object sender, EventArgs e)

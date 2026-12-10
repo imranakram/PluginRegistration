@@ -318,7 +318,7 @@ namespace Xrm.Sdk.PluginRegistration.Forms
             var name = txtName.Text.Trim();
             var description = name.Length == 0 ? "Service endpoint" : $"Service endpoint: {name}";
             using (var dialog = new ManagedIdentityForm(m_org.OrganizationService, description,
-                $"{(name.Length == 0 ? "Service Endpoint" : name)} Identity", m_identityId))
+                $"{(name.Length == 0 ? "Service Endpoint" : name)} Identity", m_identityId, forServiceEndpoint: true))
             {
                 var result = dialog.ShowDialog(this);
 

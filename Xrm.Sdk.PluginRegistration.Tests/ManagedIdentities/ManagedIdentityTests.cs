@@ -264,6 +264,29 @@ namespace Xrm.Sdk.PluginRegistration.Tests.ManagedIdentities
                 "When the check fails the warning still says what is at stake");
         }
 
+        [Test]
+        public void DeleteWarning_SaysEndpointsGetNewSubjects()
+        {
+            // Seen in Dataverse: a re-created identity, same app and tenant, gives an endpoint a new subject
+            var identity = new ManagedIdentity { Name = "Contoso Identity" };
+
+            Assert.That(Forms.ManagedIdentityForm.DeleteWarning(identity, new[] { "service endpoint 'Orders queue'" }),
+                Does.Contain("new subjects").And.Contain("new federated credential"));
+            Assert.That(Forms.ManagedIdentityForm.DeleteWarning(identity, new[] { "assembly 'Contoso.Plugins'" }),
+                Does.Not.Contain("new subjects"), "Plug-ins authenticate with their signing certificate, not an endpoint subject");
+        }
+
+        [TestCase(true, Forms.ManagedIdentityForm.ServiceEndpointHint, Forms.ManagedIdentityForm.ServiceEndpointDocsUrl)]
+        [TestCase(false, "signed with a certificate", "learn.microsoft.com")]
+        [Apartment(System.Threading.ApartmentState.STA)]
+        public void ThePickerExplainsWhatTheTargetNeeds(bool forServiceEndpoint, string hint, string docs)
+        {
+            using (var form = new Forms.ManagedIdentityForm(new RecordingOrganizationService(), "Target", "Target Identity", null, forServiceEndpoint))
+            {
+                Assert.That(Field<System.Windows.Forms.Label>(form, "lblSigning").Text, Does.Contain(hint));
+                Assert.That(Field<string>(form, "docsUrl"), Does.Contain(docs));
+            }
+        }
         private static T Field<T>(object target, string name)
         {
             return (T)target.GetType().GetField(name, InstanceFlags).GetValue(target);
