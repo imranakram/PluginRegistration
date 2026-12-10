@@ -452,6 +452,22 @@ namespace Xrm.Sdk.PluginRegistration.Tests.ServiceEndpoints
             Assert.That(queue.ManagedIdentityName, Is.EqualTo("Orders Identity"));
         }
 
+        [TestCase(CrmServiceEndpointAuthType.ManagedIdentity, false, CrmServiceEndpoint.MissingManagedIdentityText)]
+        [TestCase(CrmServiceEndpointAuthType.ManagedIdentity, true, "Orders Identity")]
+        [TestCase(CrmServiceEndpointAuthType.SASKey, false, CrmServiceEndpoint.NotUsedManagedIdentityText)]
+        [TestCase(CrmServiceEndpointAuthType.SASToken, false, CrmServiceEndpoint.NotUsedManagedIdentityText)]
+        public void OnlyAManagedIdentityEndpointWithoutOneSaysItWasDeleted(CrmServiceEndpointAuthType authType, bool linked, string expected)
+        {
+            // An endpoint switched to SAS, or one that never had an identity, isn't broken
+            var endpoint = new CrmServiceEndpoint(null) { AuthType = authType };
+            if (linked)
+            {
+                endpoint.SetManagedIdentity(Guid.NewGuid(), "Orders Identity");
+            }
+
+            Assert.That(endpoint.ManagedIdentityName, Is.EqualTo(expected));
+        }
+
         [Test, Apartment(ApartmentState.STA)]
         public void ManagedIdentityIsOfferedOnlineForQueues()
         {

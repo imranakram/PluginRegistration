@@ -254,10 +254,18 @@ namespace Xrm.Sdk.PluginRegistration
         {
             get
             {
-                // Deleting an identity silently unlinks it in Dataverse, and the endpoint stops working
-                return ManagedIdentityId.HasValue ? m_managedIdentityName : MissingManagedIdentityText;
+                if (ManagedIdentityId.HasValue)
+                {
+                    return m_managedIdentityName;
+                }
+
+                // Deleting an identity silently unlinks it in Dataverse, and an endpoint that still
+                // authenticates with one stops working. Any other endpoint simply never had one.
+                return AuthType == CrmServiceEndpointAuthType.ManagedIdentity ? MissingManagedIdentityText : NotUsedManagedIdentityText;
             }
         }
+
+        public const string NotUsedManagedIdentityText = "(not used)";
 
         [Category("Managed Identity"), Browsable(true), ReadOnly(true), OnlineOnly(true), DisplayName("Managed Identity Id")]
         public Guid? ManagedIdentityId { get; set; }
