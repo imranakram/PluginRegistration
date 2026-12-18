@@ -41,6 +41,7 @@
     <Reference Include="System.DirectoryServices" />
     <Reference Include="System.DirectoryServices.AccountManagement" />
     <Reference Include="System.IdentityModel" />
+    <Reference Include="System.IO.Compression" />
     <Reference Include="System.Numerics" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Security" />
@@ -85,7 +86,7 @@
     <Compile Include="Unregister\UnregisterTests.cs" />
     <Compile Include="ServiceEndpoints\ServiceEndpointTests.cs" />
     <Compile Include="ServiceEndpoints\StepTypeNameTests.cs" />
-    <Compile Include="Export\CsvExportTests.cs" />
+    <Compile Include="Export\ExportFileTests.cs" />
     <Compile Include="Webhooks\WebhookTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

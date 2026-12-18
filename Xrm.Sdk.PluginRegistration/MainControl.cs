@@ -26,7 +26,6 @@ namespace Xrm.Sdk.PluginRegistration
     using McTools.Xrm.Connection;
     using Microsoft.Xrm.Sdk;
     using Microsoft.Xrm.Sdk.Query;
-    using OfficeOpenXml;
     using System;
     using System.Collections.Generic;
     using System.Data;
@@ -49,7 +48,6 @@ namespace Xrm.Sdk.PluginRegistration
 
         private const string SYSTEM_ERROR_CAPTION = "Microsoft Dynamics CRM";
         private const string SYSTEM_ERROR_MESSAGE = "The selected item is required for the Microsoft Dynamics CRM system to work correctly.";
-        private const string EPPLUS_LICENSE_ORG_NAME = "Plugin Registration Tool in XrmToolBox";
 
         private const string ENABLE_ALL_STEPS_CONFIRMATION = "Are you sure you want to enable all steps for the selected item?";
         private const string DISABLE_ALL_STEPS_CONFIRMATION = "Are you sure you want to disable all steps for the selected item?";
@@ -998,7 +996,6 @@ namespace Xrm.Sdk.PluginRegistration
                 //user cancelled on SaveFileDialog so exit and do nothing.
                 return;
             }
-            var fileInfo = new FileInfo(filePath);
             var model = new List<ExportModel>();
             switch (node.NodeType)
             {
@@ -1023,28 +1020,7 @@ namespace Xrm.Sdk.PluginRegistration
                 default:
                     throw new NotImplementedException($"NodeType = {node.NodeType.ToString()}");
             }
-            if (string.Equals(fileInfo.Extension, ".xlsx", StringComparison.OrdinalIgnoreCase))
-            {
-                ExcelPackage.License.SetNonCommercialOrganization(EPPLUS_LICENSE_ORG_NAME); 
-
-                using (var xlPackage = new ExcelPackage(fileInfo))
-                {
-                    xlPackage.Workbook.Worksheets.Add($"{Organization.OrganizationFriendlyName}");
-                    var worksheet = xlPackage.Workbook.Worksheets[0];
-
-                    worksheet.Cells.LoadFromCollection(model, true, OfficeOpenXml.Table.TableStyles.Light8);
-                    xlPackage.Save();
-                }
-            }
-            else if (string.Equals(fileInfo.Extension, ".csv", StringComparison.OrdinalIgnoreCase))
-            {
-                using (var csv = CsvExport.CreateWriter(filePath))
-                {
-                    csv.WriteRecords(model);
-                }
-            }
-
-            OpenExportedFile(filePath);
+            SaveExport(filePath, model);
         }
 
         private void ExportTool()
@@ -1055,17 +1031,6 @@ namespace Xrm.Sdk.PluginRegistration
                 //user cancelled on SaveFileDialog so exit and do nothing.
                 return;
             }
-            var fileInfo = new FileInfo(filePath);
-
-            if (fileInfo.Exists)
-            {
-                if (!DeleteExistingFile(fileInfo))
-                {
-                    MessageBox.Show("Unable to overwrite existing file. Please try again with a unique name.");
-                    return;
-                }
-            }
-
             var model = new List<ExportModel>();
 
             foreach (CrmPluginAssembly assembly in Organization.Assemblies.Where(x => ((CrmServiceEndpoint.ServiceBusPluginAssemblyName != x.Name
@@ -1085,29 +1050,33 @@ namespace Xrm.Sdk.PluginRegistration
                 model.AddRange(ForEachWebhookExport(serviceEndpoint));
             }
 
+            SaveExport(filePath, model);
+        }
+
+        /// <summary>
+        /// Writes the export to the chosen CSV or Excel file, replacing it, and offers to open it.
+        /// </summary>
+        private void SaveExport(string filePath, List<ExportModel> model)
+        {
+            var fileInfo = new FileInfo(filePath);
+            if (fileInfo.Exists && !DeleteExistingFile(fileInfo))
+            {
+                MessageBox.Show("Unable to overwrite existing file. Please try again with a unique name.");
+                return;
+            }
+
             if (string.Equals(fileInfo.Extension, ".xlsx", StringComparison.OrdinalIgnoreCase))
             {
-                ExcelPackage.License.SetNonCommercialOrganization(EPPLUS_LICENSE_ORG_NAME);
-
-                using (var xlPackage = new ExcelPackage(fileInfo))
-                {
-                    xlPackage.Workbook.Worksheets.Add($"{Organization.OrganizationFriendlyName}");
-                    var worksheet = xlPackage.Workbook.Worksheets[0];
-
-                    worksheet.Cells.LoadFromCollection(model, true, OfficeOpenXml.Table.TableStyles.Light8);
-                    xlPackage.Save();
-                }
+                ExportFile.WriteExcel(filePath, Organization.OrganizationFriendlyName, model);
             }
             else if (string.Equals(fileInfo.Extension, ".csv", StringComparison.OrdinalIgnoreCase))
             {
-                using (var csv = CsvExport.CreateWriter(filePath))
+                using (var csv = ExportFile.CreateCsvWriter(filePath))
                 {
                     csv.WriteRecords(model);
                 }
             }
-            else
-            {
-            }
+
             OpenExportedFile(filePath);
         }
 
