@@ -132,6 +132,7 @@
     <Compile Include="Helpers\CustomApiMapping.cs" />
     <Compile Include="Helpers\CustomApiEditorData.cs" />
     <Compile Include="Helpers\CustomApiMetadata.cs" />
+    <Compile Include="Helpers\CsvExport.cs" />
     <Compile Include="Helpers\ImageSupport.cs" />
     <Compile Include="Helpers\StepMessageChoices.cs" />
     <Compile Include="Helpers\WorkflowActivityArguments.cs" />

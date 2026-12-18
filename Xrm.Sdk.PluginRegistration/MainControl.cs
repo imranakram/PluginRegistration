@@ -797,16 +797,6 @@ namespace Xrm.Sdk.PluginRegistration
             }
         }
 
-        private static CsvWriter InitializeCsvWriter(string filePath)
-        {
-            var writer = new StreamWriter(filePath, false, Encoding.Default);
-            var csv = new CsvWriter(writer, System.Globalization.CultureInfo.InvariantCulture);
-
-            csv.WriteHeader(typeof(ExportModel));
-            csv.NextRecord();
-            return csv;
-        }
-
         private static void OpenExportedFile(string filePath)
         {
             if (MessageBox.Show("Would you like to open the saved file?", "File saved successfully", MessageBoxButtons.OKCancel) == DialogResult.OK)
@@ -1003,13 +993,13 @@ namespace Xrm.Sdk.PluginRegistration
             }
 
             var filePath = ShowSaveFileDialog();
-            var fileInfo = new FileInfo(filePath);
-            var model = new List<ExportModel>();
             if (string.IsNullOrEmpty(filePath))
             {
                 //user cancelled on SaveFileDialog so exit and do nothing.
                 return;
             }
+            var fileInfo = new FileInfo(filePath);
+            var model = new List<ExportModel>();
             switch (node.NodeType)
             {
                 case CrmTreeNodeType.Assembly:
@@ -1048,7 +1038,7 @@ namespace Xrm.Sdk.PluginRegistration
             }
             else if (string.Equals(fileInfo.Extension, ".csv", StringComparison.OrdinalIgnoreCase))
             {
-                using (var csv = InitializeCsvWriter(filePath))
+                using (var csv = CsvExport.CreateWriter(filePath))
                 {
                     csv.WriteRecords(model);
                 }
@@ -1110,7 +1100,7 @@ namespace Xrm.Sdk.PluginRegistration
             }
             else if (string.Equals(fileInfo.Extension, ".csv", StringComparison.OrdinalIgnoreCase))
             {
-                using (var csv = InitializeCsvWriter(filePath))
+                using (var csv = CsvExport.CreateWriter(filePath))
                 {
                     csv.WriteRecords(model);
                 }

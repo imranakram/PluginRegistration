@@ -43,6 +43,9 @@ New: managed identities (Dataverse online only)
 - The properties pane shows the linked identity of an assembly or package
 
 UX &amp; stability improvements, bug fixes
+- #198: CSV exports are saved as UTF-8 and open correctly in Excel. They used the Windows code page, so characters outside it, such as Polish, Cyrillic or Japanese letters, became '?'. Scripts that read the exported CSV as ANSI should read it as UTF-8
+- Cancelling the save dialog after choosing Export > Selected no longer fails
+- #196: Steps on a service endpoint or webhook show the endpoint in the steps grid's TypeName column, as "(ServiceEndpoint) name" or "(Webhook) name", instead of "Error - Unable to retrieve the TypeName"
 - #16: Updating an assembly now brings in arguments added to its custom workflow activities. Dataverse only reads an activity's arguments again when its plug-in type comes with the update, so the workflow designer used to keep showing the old ones
 - #16: Before such an update, the tool compares each workflow activity's arguments with the registered ones. If an argument is removed, changes type or becomes required, it lists those changes and asks before updating, since processes that use them may fail. Added optional arguments go through without a question
 - The Update button has a new icon at the toolbar's size, instead of the old small one blown up
