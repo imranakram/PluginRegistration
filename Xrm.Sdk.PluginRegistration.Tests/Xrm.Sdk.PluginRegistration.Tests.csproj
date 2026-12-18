@@ -84,6 +84,7 @@
     <Compile Include="Progress\ProgressFeedbackTests.cs" />
     <Compile Include="Unregister\UnregisterTests.cs" />
     <Compile Include="ServiceEndpoints\ServiceEndpointTests.cs" />
+    <Compile Include="ServiceEndpoints\StepTypeNameTests.cs" />
     <Compile Include="Webhooks\WebhookTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
