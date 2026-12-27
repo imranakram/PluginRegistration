@@ -519,6 +519,36 @@ namespace Xrm.Sdk.PluginRegistration.Wrappers
 
         #region Private Helper Methods
 
+        /// <summary>
+        /// The TypeName column: the plug-in type, or for a step on a service endpoint or webhook the
+        /// endpoint. Those run through Dataverse's built-in Service Bus plug-in, which isn't loaded.
+        /// </summary>
+        private string TypeNameValue()
+        {
+            if (Organization?.Plugins != null && Organization.Plugins.ContainsKey(PluginId))
+            {
+                return Organization.Plugins[PluginId].TypeName;
+            }
+
+            if (ServiceBusConfigurationId != Guid.Empty)
+            {
+                if (Organization?.ServiceEndpoints != null && Organization.ServiceEndpoints.ContainsKey(ServiceBusConfigurationId))
+                {
+                    return "(ServiceEndpoint) " + Organization.ServiceEndpoints[ServiceBusConfigurationId].Name;
+                }
+
+                if (Organization?.Webhooks != null && Organization.Webhooks.ContainsKey(ServiceBusConfigurationId))
+                {
+                    return "(Webhook) " + Organization.Webhooks[ServiceBusConfigurationId].Name;
+                }
+
+                // Not loaded, for example when the endpoints are filtered out
+                return "(ServiceEndpoint) " + ServiceBusConfigurationId;
+            }
+
+            return "Error - Unable to retrieve the TypeName";
+        }
+
         private string ConvertNullStringToEmpty(string val)
         {
             if (string.IsNullOrEmpty(val))
@@ -896,14 +926,7 @@ namespace Xrm.Sdk.PluginRegistration.Wrappers
                         valueList.Add("SecondaryEntity", string.Empty);
                     }
                 }
-                if (Organization != null && Organization.Plugins != null && Organization.Plugins.ContainsKey(PluginId))
-                {
-                    valueList.Add("TypeName", Organization.Plugins[PluginId].TypeName);
-                }
-                else
-                {
-                    valueList.Add("TypeName", "Error - Unable to retrieve the TypeName");
-                }
+                valueList.Add("TypeName", TypeNameValue());
 
                 if (ImpersonatingUserId == Guid.Empty)
                 {
