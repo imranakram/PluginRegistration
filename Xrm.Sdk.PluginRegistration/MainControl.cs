@@ -219,6 +219,7 @@ namespace Xrm.Sdk.PluginRegistration
             }
             trvPlugins.CrmTreeNodeSorter = m_entitySorter;
             InitializeCustomApiMenus();
+            InitializeServiceEndpointMenus();
 
             // Menus hide item tooltips by default; Register New Image uses its tooltip to say why it is off
             toolRegister.DropDown.ShowItemToolTips = mnuContextNode.ShowItemToolTips = mnuContextGeneral.ShowItemToolTips = true;
@@ -1640,6 +1641,7 @@ namespace Xrm.Sdk.PluginRegistration
             tsmiCheckActiveLayer.Visible = false;
             toolManagedIdentity.Visible = false;
             tsmiManagedIdentity.Visible = false;
+            tsmiFederatedCredential.Visible = NeedsFederatedCredential(node, IsManagedIdentitySupported);
             ApplyPropertyGridFilter();
             toolStripSeparator3.Visible = false;
 

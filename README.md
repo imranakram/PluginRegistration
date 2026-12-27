@@ -26,7 +26,7 @@ Try changes in a development or test environment before making them in productio
 ![Warning before an update changes workflow activity arguments](https://raw.githubusercontent.com/imranakram/PluginRegistration/master/docs/images/workflow-arguments-warning.png)
 
 - Register and update [plug-in packages](https://learn.microsoft.com/power-apps/developer/data-platform/build-and-package): NuGet packages that carry the assemblies your plug-ins depend on, so you don't have to merge them into one assembly.
-- Link a [managed identity](https://learn.microsoft.com/power-platform/admin/set-up-managed-identity) to an assembly or package, and create, edit or delete identities (Dataverse online only). Plug-ins can then get tokens for Azure resources without a stored secret.
+- Link a [managed identity](https://learn.microsoft.com/power-platform/admin/set-up-managed-identity) to an assembly or package, and create, edit or delete identities (Dataverse online only). Plug-ins can then get tokens for Azure resources without a stored secret. Before an identity is deleted, the tool lists the assemblies, packages and service endpoints that use it: Dataverse doesn't stop the delete, it unlinks them all.
 
 ### Steps and images
 - Register steps on a message and table, with filtering attributes, stage, synchronous or asynchronous execution, execution order, the user to run as, and secure and unsecure configuration. Microsoft's [Register a plug-in](https://learn.microsoft.com/power-apps/developer/data-platform/register-plug-in) explains each field, and the [event framework](https://learn.microsoft.com/power-apps/developer/data-platform/event-framework) explains the stages.
@@ -45,6 +45,55 @@ Try changes in a development or test environment before making them in productio
 
 ![Register New Service Endpoint](https://raw.githubusercontent.com/imranakram/PluginRegistration/master/docs/images/service-endpoint.png)
 
+#### Service Bus with a managed identity
+A Service Bus queue endpoint can authenticate with a managed identity instead of a SAS key or token, so no secret is stored anywhere (Dataverse online only). Dataverse supports this, but Microsoft doesn't document it yet, and its own Plug-in Registration Tool can't set it up.
+
+**How it works.** The identity is an app registration in Microsoft Entra ID. On that app registration you add a *federated credential*: a trust rule, not a secret. It says "accept a token from this **issuer** with exactly this **subject** and this **audience**". When Dataverse posts to the queue, Entra ID gives it a short-lived token with that subject, and Dataverse exchanges it for a Service Bus token. Nothing expires or needs rotating, but the subject has to match exactly.
+
+The Azure portal labels the subject **Value**, while Dataverse's errors and the Microsoft Graph API call it **subject**. The tool shows it as **Value (Subject)**.
+
+**Set it up**
+1. In **Register New Service Endpoint**, choose type **Queue** and authentication **Managed identity**, then pick or create the identity (the app registration's client ID and tenant ID).
+2. In Azure, give the app registration the **Azure Service Bus Data Sender** role on the queue or its namespace.
+3. Register an asynchronous step on the endpoint and trigger it once. The post fails with AADSTS70025, because the app has no federated credential yet. Dataverse only shows the subject once one exists.
+4. Right-click the endpoint and choose **Federated Credential Details**. In the app registration, go to **Certificates & secrets > Federated credentials > Add credential**, and fill it in from the dialog:
+   - **Federated credential scenario**: *Other issuer*
+   - **Issuer**: copy it from the dialog
+   - **Type**: *Explicit subject identifier*
+   - **Value**: any placeholder for now, such as `placeholder`
+   - **Name**: copy the suggested name, or choose your own
+   - **Audience**: leave Azure's default, `api://AzureADTokenExchange`
+5. Trigger the step again. The post now fails with AADSTS700213, whose error holds the real subject. Click **Refresh** in the dialog to show it in **Value (Subject)**.
+6. In Azure, edit the credential, replace the placeholder in **Value** with the copied **Value (Subject)**, and save. Trigger the step again, or click **Resend Failed Posts** in the dialog. The next post succeeds, and the dialog says so.
+
+**Retries and lost posts.** When Dataverse can't get a token (AADSTS70025 or AADSTS700213), it keeps the post *Waiting* and retries it about every 5 minutes, then marks it *Failed* after 4 tries. When Service Bus refuses the token (a 401 on "Put token"), the post fails at once, without retries. Fixing the credential or the role later doesn't bring failed posts back. **Resend Failed Posts** sets the failed and waiting posts since the endpoint last worked back to Ready, so they're sent again with the data from when their step ran.
+
+**Service Bus refuses the post (401).** If the dialog says the token exchange worked but Service Bus refused the post, the federated credential is right, and the error says where to look:
+- *Unauthorized access. 'Send' claim(s) are required … Resource: '…'*: the app has no role on the queue the path names. Give the app registration the **Azure Service Bus Data Sender** role on that queue or its namespace. A new role can take a few minutes to apply.
+- *Put token failed. status-code: 401*: the path names a queue the app has no role on, typically a different queue than the one the role is on, or one that doesn't exist. Check the endpoint's path first.
+
+The dialog names the missing permission and the queue when Service Bus gives them, and shows the full error so you can copy it.
+
+**What the Value (Subject) is made of.** It looks like `/eid1/c/pub/t/<tenant>/a/<app>/n/svc-ep/e/<environment ID>/h/<hash>`:
+
+| Part | Meaning |
+|---|---|
+| `eid1`, `c/pub` | Entra ID subject format, public Azure cloud |
+| `t/…` | Your tenant ID, encoded |
+| `a/qzXoWDkuqUa3l6zM5mM0Rw` | The same for everyone: Dataverse itself |
+| `n/svc-ep` | The caller is a service endpoint |
+| `e/…` | The Power Platform environment ID |
+| `h/…` | A hash Dataverse computes; its input isn't published, so the whole value can't be worked out in advance |
+
+Endpoints in the same environment share everything up to `h/`, but the hash differs for each endpoint, so each endpoint, in each environment, needs its own federated credential. Topics and Event Hubs accept a managed identity too, but posting with one hasn't been tested yet, so the tool only offers it for queues.
+
+**After an environment is copied, restored or reset.** The subject contains the environment ID and a hash, so assume it has changed, even when the endpoint looks the same. Posts then fail with AADSTS700213, and their system jobs wait. To fix it:
+1. Check the endpoint's properties: if **Managed Identity** shows none, the identity link was lost. Choose the identity again in **Update Service Endpoint**.
+2. Trigger a step, or wait for a waiting job to retry. Then open **Federated Credential Details** and click **Refresh**. It shows the new **Value (Subject)**. Once a resent post succeeds, Dataverse clears the error that held it, so the tool remembers the last value it saw for each endpoint and shows it with that date. After a copy, restore or reset, trust only a value from a new failed post.
+3. In Azure, add it as another federated credential (step 4 above, with the real value). Keep the old credential while the original environment still uses it. An app registration holds at most 20 federated credentials, so remove those of environments that no longer exist.
+4. Click **Resend Failed Posts** to send the posts that failed in the meantime, or trigger the steps again.
+
+**When the identity changes.** The subject also depends on the managedidentity record the endpoint is linked to. Switching an endpoint to SAS and back to the same identity keeps the subject. Linking a different identity, or one that was deleted and created again with the same app and tenant, gives a new subject. Every endpoint that uses it then needs a new federated credential. Deleting an identity silently unlinks its endpoints. Their posts then fail at once, without retries, with *ManagedIdentityId is not set for auth type 'ManagedIdentity'*. The tool warns about this before the delete, and lists the endpoints that use the identity. The same applies when an endpoint is deleted and created again.
 ### Custom APIs
 [Custom APIs](https://learn.microsoft.com/power-apps/developer/data-platform/custom-api) are your own messages, with a plug-in that does the work and request parameters and response properties that callers use. Microsoft's [Custom API tables](https://learn.microsoft.com/power-apps/developer/data-platform/custom-api-tables) describe each field.
 - Create, edit and delete Custom APIs with their request parameters and response properties. A new API goes into an unmanaged solution you pick or create, with the publisher's prefix on its unique name. Fields that Dataverse fixes after creation are read-only, and managed APIs can't be changed or deleted.

@@ -84,6 +84,7 @@
     <Compile Include="ManagedIdentities\ManagedIdentityTests.cs" />
     <Compile Include="Progress\ProgressFeedbackTests.cs" />
     <Compile Include="Unregister\UnregisterTests.cs" />
+    <Compile Include="ServiceEndpoints\FederatedCredentialTests.cs" />
     <Compile Include="ServiceEndpoints\ServiceEndpointTests.cs" />
     <Compile Include="ServiceEndpoints\StepTypeNameTests.cs" />
     <Compile Include="Export\ExportFileTests.cs" />

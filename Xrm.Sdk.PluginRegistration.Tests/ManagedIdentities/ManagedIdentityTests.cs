@@ -195,12 +195,104 @@ namespace Xrm.Sdk.PluginRegistration.Tests.ManagedIdentities
             Assert.That(other.ManagedIdentityName, Is.EqualTo("Not in the list"));
         }
 
+        [Test]
+        public void SyncLoadedComponents_RenamesAndClearsServiceEndpoints()
+        {
+            var org = Organization(new RecordingOrganizationService(), online: true, supported: true);
+            var renamed = Guid.NewGuid();
+            var deleted = Guid.NewGuid();
+
+            var queue = new CrmServiceEndpoint(org) { ServiceEndpointId = Guid.NewGuid(), AuthType = CrmServiceEndpointAuthType.ManagedIdentity };
+            queue.SetManagedIdentity(renamed, "Old name");
+            var orphan = new CrmServiceEndpoint(org) { ServiceEndpointId = Guid.NewGuid(), AuthType = CrmServiceEndpointAuthType.ManagedIdentity };
+            orphan.SetManagedIdentity(deleted, "Deleted");
+            var endpoints = Field<Dictionary<Guid, CrmServiceEndpoint>>(org, "m_serviceEndpointList");
+            endpoints[queue.ServiceEndpointId] = queue;
+            endpoints[orphan.ServiceEndpointId] = orphan;
+
+            ManagedIdentityHelper.SyncLoadedComponents(org,
+                new[] { new ManagedIdentity { Id = renamed, Name = "New name" } },
+                new[] { deleted });
+
+            Assert.That(queue.ManagedIdentityName, Is.EqualTo("New name"));
+            Assert.That(orphan.ManagedIdentityId, Is.Null);
+            Assert.That(orphan.ManagedIdentityName, Is.EqualTo(CrmServiceEndpoint.MissingManagedIdentityText),
+                "Dataverse keeps authtype 9 after the identity is deleted, so the grid says the endpoint can't authenticate");
+        }
+
+        [Test]
+        public void FindUsages_ListsEndpointsPackagesAndAssemblies()
+        {
+            var identityId = Guid.NewGuid();
+            var service = new RecordingOrganizationService
+            {
+                OnRetrieveMultiple = q =>
+                {
+                    var names = q.EntityName == "serviceendpoint" ? new[] { "Orders queue" }
+                        : q.EntityName == "pluginassembly" ? new[] { "Contoso.Plugins" }
+                        : new string[0];
+                    var result = new EntityCollection();
+                    foreach (var name in names)
+                    {
+                        result.Entities.Add(new Entity(q.EntityName, Guid.NewGuid()) { ["name"] = name });
+                    }
+                    return result;
+                }
+            };
+
+            var usages = ManagedIdentityHelper.FindUsages(service, identityId);
+
+            Assert.That(usages, Is.EqualTo(new[] { "service endpoint 'Orders queue'", "assembly 'Contoso.Plugins'" }));
+            Assert.That(service.Queries.Select(q => q.EntityName), Is.EquivalentTo(new[] { "serviceendpoint", "pluginpackage", "pluginassembly" }));
+            foreach (var query in service.Queries)
+            {
+                var condition = query.Criteria.Conditions.Single();
+                Assert.That(condition.AttributeName, Is.EqualTo("managedidentityid"));
+                Assert.That(condition.Values.Single(), Is.EqualTo(identityId));
+            }
+        }
+
+        [Test]
+        public void DeleteWarning_ListsWhatUsesTheIdentity()
+        {
+            var identity = new ManagedIdentity { Name = "Contoso Identity" };
+
+            Assert.That(Forms.ManagedIdentityForm.DeleteWarning(identity, new[] { "service endpoint 'Orders queue'", "assembly 'Contoso.Plugins'" }),
+                Does.Contain("Used by: service endpoint 'Orders queue', assembly 'Contoso.Plugins'.").And.Contain("Dataverse will unlink them"));
+            Assert.That(Forms.ManagedIdentityForm.DeleteWarning(identity, new string[0]), Does.Contain("No plug-in assembly, package or service endpoint uses it."));
+            Assert.That(Forms.ManagedIdentityForm.DeleteWarning(identity, null), Does.Contain("Plug-ins and service endpoints that use it"),
+                "When the check fails the warning still says what is at stake");
+        }
+
+        [Test]
+        public void DeleteWarning_SaysEndpointsGetNewSubjects()
+        {
+            // Seen in Dataverse: a re-created identity, same app and tenant, gives an endpoint a new subject
+            var identity = new ManagedIdentity { Name = "Contoso Identity" };
+
+            Assert.That(Forms.ManagedIdentityForm.DeleteWarning(identity, new[] { "service endpoint 'Orders queue'" }),
+                Does.Contain("new subjects").And.Contain("new federated credential"));
+            Assert.That(Forms.ManagedIdentityForm.DeleteWarning(identity, new[] { "assembly 'Contoso.Plugins'" }),
+                Does.Not.Contain("new subjects"), "Plug-ins authenticate with their signing certificate, not an endpoint subject");
+        }
+
+        [TestCase(true, Forms.ManagedIdentityForm.ServiceEndpointHint, Forms.ManagedIdentityForm.ServiceEndpointDocsUrl)]
+        [TestCase(false, "signed with a certificate", "learn.microsoft.com")]
+        [Apartment(System.Threading.ApartmentState.STA)]
+        public void ThePickerExplainsWhatTheTargetNeeds(bool forServiceEndpoint, string hint, string docs)
+        {
+            using (var form = new Forms.ManagedIdentityForm(new RecordingOrganizationService(), "Target", "Target Identity", null, forServiceEndpoint))
+            {
+                Assert.That(Field<System.Windows.Forms.Label>(form, "lblSigning").Text, Does.Contain(hint));
+                Assert.That(Field<string>(form, "docsUrl"), Does.Contain(docs));
+            }
+        }
         private static T Field<T>(object target, string name)
         {
             return (T)target.GetType().GetField(name, InstanceFlags).GetValue(target);
         }
 
-        private static CrmOrganization Organization(IOrganizationService service, bool online, bool supported, string version = "9.2.0.0")
+        internal static CrmOrganization Organization(IOrganizationService service, bool online, bool supported, string version = "9.2.0.0")
         {
             // The public constructor loads the entire registration tree; these tests need only
             // the service, the connection and empty component lists.
@@ -212,6 +304,7 @@ namespace Xrm.Sdk.PluginRegistration.Tests.ManagedIdentities
             type.GetField("m_pluginList", InstanceFlags).SetValue(org, new Dictionary<Guid, CrmPlugin>());
             type.GetField("m_stepList", InstanceFlags).SetValue(org, new Dictionary<Guid, CrmPluginStep>());
             type.GetField("m_imageList", InstanceFlags).SetValue(org, new Dictionary<Guid, CrmPluginImage>());
+            type.GetField("m_serviceEndpointList", InstanceFlags).SetValue(org, new Dictionary<Guid, CrmServiceEndpoint>());
             // ConnectionDetail works out UseOnline from the URL, as it does for real connections.
             var url = online ? "https://contoso.crm4.dynamics.com" : "https://crm.contoso.local";
             org.ConnectionDetail = new ConnectionDetail(true) { OriginalUrl = url, WebApplicationUrl = url, OrganizationVersion = version };

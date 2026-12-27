@@ -537,7 +537,7 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
 
             QueryExpression query = new QueryExpression
             {
-                ColumnSet = GetColumnSet(ServiceEndpoint.EntityLogicalName),
+                ColumnSet = ServiceEndpointColumns(org),
                 Criteria = new FilterExpression(),
                 EntityName = ServiceEndpoint.EntityLogicalName
             };
@@ -798,7 +798,7 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
                 throw new ArgumentNullException("sep");
             }
 
-            var sepRetrievedFromDatabase = Magic.CastTo<ServiceEndpoint>(org.OrganizationService.Retrieve(ServiceEndpoint.EntityLogicalName, sep.ServiceEndpointId, GetColumnSet(ServiceEndpoint.EntityLogicalName)));
+            var sepRetrievedFromDatabase = Magic.CastTo<ServiceEndpoint>(org.OrganizationService.Retrieve(ServiceEndpoint.EntityLogicalName, sep.ServiceEndpointId, ServiceEndpointColumns(org)));
             sep.RefreshFromServiceEndpoint(sepRetrievedFromDatabase);
         }
 
@@ -994,6 +994,16 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
         /// A copy of the cached columns, for queries that add or remove columns per organization
         /// (packageid, managedidentityid) without changing the cache shared by every connection.
         /// </summary>
+        /// <summary>
+        /// The service endpoint columns, with the managed identity lookup when the organization has it.
+        /// </summary>
+        private static ColumnSet ServiceEndpointColumns(CrmOrganization org)
+        {
+            var cols = GetColumnSetCopy(ServiceEndpoint.EntityLogicalName);
+            ManagedIdentityHelper.AddLookupColumn(org, cols);
+            return cols;
+        }
+
         private static ColumnSet GetColumnSetCopy(string entityName)
         {
             return new ColumnSet(GetColumnSet(entityName).Columns.ToArray());

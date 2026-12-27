@@ -14,7 +14,7 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
     using Models;
 
     /// <summary>
-    /// Reads and writes managed identities and links them to plug-in assemblies and packages.
+    /// Reads and writes managed identities and links them to plug-in assemblies, packages and service endpoints.
     /// Only Dataverse online has managed identities.
     /// </summary>
     public static class ManagedIdentityHelper
@@ -22,7 +22,7 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
         #region Public Methods
 
         /// <summary>
-        /// Adds the managed identity lookup to an assembly or package query when the organization supports it.
+        /// Adds the managed identity lookup to an assembly, package or service endpoint query when the organization supports it.
         /// </summary>
         public static void AddLookupColumn(CrmOrganization org, ColumnSet columns)
         {
@@ -97,9 +97,51 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
         }
 
         /// <summary>
-        /// Sets or clears the managed identity of a plug-in assembly or package.
+        /// Finds the plug-in assemblies, plug-in packages and service endpoints that use an identity.
+        /// Dataverse doesn't block deleting an identity in use: it unlinks every user silently.
         /// </summary>
-        /// <param name="entityLogicalName">pluginassembly or pluginpackage</param>
+        /// <returns>A description of each user, such as "assembly 'Contoso.Plugins'".</returns>
+        public static List<string> FindUsages(IOrganizationService service, Guid identityId)
+        {
+            if (service == null)
+            {
+                throw new ArgumentNullException(nameof(service));
+            }
+
+            var users = new[]
+            {
+                (Entity: "serviceendpoint", Kind: "service endpoint"),
+                (Entity: "pluginpackage", Kind: "package"),
+                (Entity: "pluginassembly", Kind: "assembly"),
+            };
+
+            var usages = new List<string>();
+            foreach (var user in users)
+            {
+                var query = new QueryExpression(user.Entity)
+                {
+                    ColumnSet = new ColumnSet("name"),
+                    Criteria =
+                    {
+                        Conditions =
+                        {
+                            new ConditionExpression(ManagedIdentity.LookupAttribute, ConditionOperator.Equal, identityId)
+                        }
+                    },
+                    Orders = { new OrderExpression("name", OrderType.Ascending) }
+                };
+
+                usages.AddRange(service.RetrieveMultiple(query).Entities
+                    .Select(e => $"{user.Kind} '{e.GetAttributeValue<string>("name")}'"));
+            }
+
+            return usages;
+        }
+
+        /// <summary>
+        /// Sets or clears the managed identity of a plug-in assembly, package or service endpoint.
+        /// </summary>
+        /// <param name="entityLogicalName">pluginassembly, pluginpackage or serviceendpoint</param>
         /// <param name="identityId">The identity to link, or null to unlink.</param>
         public static void Link(IOrganizationService service, string entityLogicalName, Guid recordId, Guid? identityId)
         {
@@ -176,7 +218,7 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
         }
 
         /// <summary>
-        /// Brings the identity shown on loaded assemblies and packages in line with identities that were
+        /// Brings the identity shown on loaded assemblies, packages and service endpoints in line with identities that were
         /// renamed or deleted, so the tree doesn't need a full reload.
         /// </summary>
         public static void SyncLoadedComponents(CrmOrganization org, IEnumerable<ManagedIdentity> identities, ICollection<Guid> deletedIds)
@@ -214,6 +256,11 @@ namespace Xrm.Sdk.PluginRegistration.Helpers
             foreach (var assembly in org.Assemblies)
             {
                 Sync(assembly.ManagedIdentityId, assembly.SetManagedIdentity, assembly.ManagedIdentityName);
+            }
+
+            foreach (var endpoint in org.ServiceEndpoints)
+            {
+                Sync(endpoint.ManagedIdentityId, endpoint.SetManagedIdentity, endpoint.ManagedIdentityName);
             }
         }
 
